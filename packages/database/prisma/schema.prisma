@@ -1,0 +1,392 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  STUDENT
+  PARENT
+  ADVISOR
+  AUDITOR
+  ADMIN
+}
+
+enum ApplicationStatus {
+  DRAFT
+  SUBMITTED
+  IN_REVIEW
+  AWARDED
+  REJECTED
+  WITHDRAWN
+}
+
+enum DocumentType {
+  TAX_RETURN
+  W2
+  TRANSCRIPT
+  BANK_STATEMENT
+  OTHER
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  VIEW
+  SUBMIT
+  APPROVE
+  REJECT
+}
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  passwordHash      String
+  role              UserRole
+  firstName         String
+  lastName          String
+  phone             String?
+  emailVerified     Boolean   @default(false)
+  twoFactorEnabled  Boolean   @default(false)
+  twoFactorSecret   String?
+  lastLogin         DateTime?
+  sessionTimeout    Int       @default(1800000) // 30 minutes
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  profile           Profile?
+  students          Student[]
+  parents           Parent[]
+  sessions          Session[]
+  auditLogs         AuditLog[]
+  notifications     Notification[]
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
+  refreshToken String   @unique
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+  @@index([token])
+}
+
+model Profile {
+  id                    String    @id @default(cuid())
+  userId                String    @unique
+  
+  // Student Information
+  dateOfBirth           DateTime?
+  ssn                   String?   // Encrypted
+  studentId             String?
+  gpa                   Float?
+  satScore              Int?
+  actScore              Int?
+  major                 String?
+  expectedGraduation    DateTime?
+  
+  // Address
+  street                String?
+  city                  String?
+  state                 String?
+  zipCode               String?
+  country               String    @default("USA")
+  
+  // Financial Information (Encrypted)
+  householdIncome       Float?
+  householdSize         Int?
+  dependents            Int?
+  taxFilingStatus       String?
+  
+  // Extracurriculars
+  activities            Json?     // Array of activities
+  awards                Json?     // Array of awards
+  volunteerHours        Int?
+  workExperience        Json?     // Array of work experiences
+  
+  // Demographics
+  ethnicity             String?
+  firstGeneration       Boolean   @default(false)
+  veteranStatus         Boolean   @default(false)
+  disabilityStatus      Boolean   @default(false)
+  
+  profileComplete       Boolean   @default(false)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents             Document[]
+  fafsaForms            FafsaForm[]
+  cssProfiles           CssProfile[]
+  scholarshipMatches    ScholarshipMatch[]
+  applications          Application[]
+  appeals               Appeal[]
+}
+
+model Student {
+  id          String   @id @default(cuid())
+  userId      String
+  profileId   String?
+  isDependent Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  
+  user        User     @relation(fields: [userId], references: [id])
+  parents     Parent[]
+  
+  @@unique([userId])
+}
+
+model Parent {
+  id        String   @id @default(cuid())
+  userId    String
+  studentId String
+  relation  String   // "mother", "father", "guardian"
+  createdAt DateTime @default(now())
+  
+  user      User     @relation(fields: [userId], references: [id])
+  student   Student  @relation(fields: [studentId], references: [id])
+  
+  @@unique([userId, studentId])
+}
+
+model Document {
+  id           String       @id @default(cuid())
+  profileId    String
+  type         DocumentType
+  fileName     String
+  fileSize     Int
+  mimeType     String
+  s3Key        String       // S3 storage key
+  encryptionIv String       // For encryption
+  parsed       Boolean      @default(false)
+  parsedData   Json?        // Extracted data from document
+  uploadedAt   DateTime     @default(now())
+  
+  profile      Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  
+  @@index([profileId])
+}
+
+model FafsaForm {
+  id            String   @id @default(cuid())
+  profileId     String
+  academicYear  String   // "2024-2025"
+  formData      Json     // Complete FAFSA form data
+  pdfUrl        String?  // Generated PDF location
+  efc           Float?   // Expected Family Contribution
+  submittedAt   DateTime?
+  status        String   @default("DRAFT")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  profile       Profile  @relation(fields: [profileId], references: [id])
+  
+  @@unique([profileId, academicYear])
+}
+
+model CssProfile {
+  id            String   @id @default(cuid())
+  profileId     String
+  academicYear  String
+  formData      Json     // Complete CSS Profile data
+  pdfUrl        String?
+  colleges      String[] // List of college codes
+  submittedAt   DateTime?
+  status        String   @default("DRAFT")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  profile       Profile  @relation(fields: [profileId], references: [id])
+  
+  @@unique([profileId, academicYear])
+}
+
+model Scholarship {
+  id                String             @id @default(cuid())
+  name              String
+  provider          String
+  amount            Float
+  deadline          DateTime
+  description       String             @db.Text
+  eligibilityCriteria Json             // Structured criteria
+  
+  // Eligibility filters
+  minGPA            Float?
+  maxGPA            Float?
+  minSAT            Int?
+  minACT            Int?
+  majors            String[]
+  states            String[]
+  demographics      Json?              // ethnicity, firstGen, etc.
+  needBased         Boolean            @default(false)
+  meritBased        Boolean            @default(false)
+  
+  essayRequired     Boolean            @default(false)
+  essayPrompt       String?            @db.Text
+  documentsRequired String[]
+  
+  applicationUrl    String?
+  isActive          Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  
+  matches           ScholarshipMatch[]
+  applications      Application[]
+  essays            Essay[]
+}
+
+model ScholarshipMatch {
+  id            String      @id @default(cuid())
+  profileId     String
+  scholarshipId String
+  matchScore    Float       // 0-100 match percentage
+  eligibility   Json        // Detailed eligibility breakdown
+  recommended   Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+  
+  profile       Profile     @relation(fields: [profileId], references: [id])
+  scholarship   Scholarship @relation(fields: [scholarshipId], references: [id])
+  
+  @@unique([profileId, scholarshipId])
+  @@index([profileId])
+  @@index([matchScore])
+}
+
+model Application {
+  id            String            @id @default(cuid())
+  profileId     String
+  scholarshipId String
+  status        ApplicationStatus @default(DRAFT)
+  submittedAt   DateTime?
+  submissionData Json?            // Form data submitted
+  confirmationNumber String?
+  
+  // Tracking
+  lastUpdated   DateTime          @updatedAt
+  deadline      DateTime
+  awardAmount   Float?
+  awardDate     DateTime?
+  
+  // Documents
+  documentsSubmitted String[]
+  
+  notes         String?           @db.Text
+  createdAt     DateTime          @default(now())
+  
+  profile       Profile           @relation(fields: [profileId], references: [id])
+  scholarship   Scholarship       @relation(fields: [scholarshipId], references: [id])
+  essay         Essay?
+  statusHistory ApplicationStatusHistory[]
+  
+  @@unique([profileId, scholarshipId])
+  @@index([profileId])
+  @@index([status])
+}
+
+model ApplicationStatusHistory {
+  id            String            @id @default(cuid())
+  applicationId String
+  status        ApplicationStatus
+  notes         String?
+  changedBy     String?           // User ID who made the change
+  changedAt     DateTime          @default(now())
+  
+  application   Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  
+  @@index([applicationId])
+}
+
+model Essay {
+  id            String      @id @default(cuid())
+  applicationId String      @unique
+  scholarshipId String
+  prompt        String      @db.Text
+  content       String      @db.Text
+  aiGenerated   Boolean     @default(true)
+  wordCount     Int
+  version       Int         @default(1)
+  status        String      @default("DRAFT") // DRAFT, READY, SUBMITTED
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  scholarship   Scholarship @relation(fields: [scholarshipId], references: [id])
+  versions      EssayVersion[]
+}
+
+model EssayVersion {
+  id        String   @id @default(cuid())
+  essayId   String
+  content   String   @db.Text
+  version   Int
+  createdAt DateTime @default(now())
+  
+  essay     Essay    @relation(fields: [essayId], references: [id], onDelete: Cascade)
+  
+  @@index([essayId])
+}
+
+model Appeal {
+  id              String   @id @default(cuid())
+  profileId       String
+  collegeName     String
+  originalAward   Float
+  requestedAmount Float
+  reason          String   @db.Text
+  competingOffers Json?    // Array of other college offers
+  letterContent   String   @db.Text
+  pdfUrl          String?
+  status          String   @default("DRAFT")
+  submittedAt     DateTime?
+  responseReceived DateTime?
+  finalAward      Float?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  profile         Profile  @relation(fields: [profileId], references: [id])
+  
+  @@index([profileId])
+}
+
+model AuditLog {
+  id          String      @id @default(cuid())
+  userId      String?
+  action      AuditAction
+  entityType  String      // "Profile", "Application", etc.
+  entityId    String
+  details     Json        // Detailed action information
+  ipAddress   String?
+  userAgent   String?
+  timestamp   DateTime    @default(now())
+  
+  user        User?       @relation(fields: [userId], references: [id])
+  
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([timestamp])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // "deadline", "status_change", "new_match"
+  title     String
+  message   String   @db.Text
+  data      Json?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, read])
+  @@index([createdAt])
+}
